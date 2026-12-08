@@ -1002,14 +1002,38 @@
     return true;
   }
 
+  // A carousel moves its slides under a pointer that stays still, so when the video the
+  // controls were on leaves the frame, the video now under the pointer gets them.
+  const FOLLOW_POINTER_MS = 100;
+  const pointer = { x: 0, y: 0, at: -Infinity };
+  let followTimer = 0;
+
+  function followPointer() {
+    followTimer = 0;
+    if (video || performance.now() - pointer.at > HIDE_AFTER_MS) {
+      return;
+    }
+    const target = videoAt(pointer.x, pointer.y);
+    if (target) {
+      show(target);
+    } else {
+      followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+    }
+  }
+
   function tick() {
     frame = 0;
-    if (!video || !place()) {
+    if (!video) {
+      return;
+    }
+    if (!place()) {
+      followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
       return;
     }
     if (performance.now() - lastOverlayScan > 400) {
       scanOverlays();
       if (!place()) {
+        followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
         return;
       }
     }
@@ -1040,6 +1064,7 @@
   }
 
   function hide() {
+    clearTimeout(followTimer);
     host.style.display = "none";
     cancelAnimationFrame(frame);
     frame = 0;
@@ -1128,6 +1153,9 @@
   window.addEventListener(
     "pointermove",
     (event) => {
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      pointer.at = performance.now();
       if (scrubbing || adjustingVolume) {
         return;
       }

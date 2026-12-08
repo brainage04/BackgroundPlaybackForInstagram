@@ -232,7 +232,82 @@ const hoverThenHitTest = (point) => async (page) => {
   return { host: await page.host(), top: await page.evaluate(topIds) };
 };
 
+// A carousel like Instagram's: slides in a row inside an overflow-hidden viewport, moved
+// with a transform, mounted when they are next to the one shown and unmounted later. Slides
+// 1 and 2 hold videos with Instagram's mute button in the bottom-right corner.
+const NEXT_BUTTON = [545, 335];
+// Where the slid-away video's full screen button sits, just left of the frame.
+const CONTROLS_LEFT_OF_FRAME = [72, 611];
+const SLIDE_MS = 500;
+
+const carousel = page(`
+  <div id="viewport" style="position: absolute; left: 100px; top: 50px; width: 468px; height: 585px; overflow: hidden">
+    <div id="strip" style="display: flex; width: 1404px; height: 100%; transition: transform 300ms linear"></div>
+    <button id="next" style="position: absolute; right: 8px; top: 270px; width: 30px; height: 30px"></button>
+  </div>
+  <div id="like" style="position: absolute; left: 100px; top: 645px; width: 60px; height: 40px"></div>
+  <div id="caption" style="position: absolute; left: 100px; top: 690px; width: 300px; height: 30px"></div>
+  <script>
+    const strip = document.getElementById("strip");
+    const hasVideo = [false, true, true];
+    let shown = 0;
+    function mount(index) {
+      if (strip.children[index].firstChild) return;
+      strip.children[index].innerHTML = hasVideo[index]
+        ? '<video style="width: 468px; height: 585px; background: #345; display: block"></video>' +
+          '<div class="mute" style="position: absolute; right: 12px; bottom: 12px; width: 28px; height: 28px"></div>'
+        : '<div style="width: 468px; height: 585px; background: #543"></div>';
+    }
+    for (let i = 0; i < 3; i++) {
+      const slide = document.createElement("div");
+      slide.style.cssText = "position: relative; flex: none; width: 468px; height: 585px";
+      strip.append(slide);
+    }
+    window.goTo = (index) => {
+      shown = index;
+      [index - 1, index, index + 1].filter((i) => i >= 0 && i < 3).forEach(mount);
+      strip.style.transform = "translateX(" + -468 * index + "px)";
+      setTimeout(() => {
+        [...strip.children].forEach((slide, i) => {
+          if (Math.abs(i - shown) > 1) slide.innerHTML = "";
+        });
+      }, 350);
+    };
+    window.goTo(1);
+    strip.style.transition = "none";
+    strip.offsetWidth;
+    strip.style.transition = "";
+    document.getElementById("next").addEventListener("click", () => window.goTo(shown + 1));
+  </script>`);
+
 const cases = [
+  {
+    name: "after flicking to the next carousel slide, the controls move to its video under the still pointer",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.click(NEXT_BUTTON);
+      await delay(SLIDE_MS + 200);
+      return {
+        host: await page.host(),
+        controlsLeftOfFrame: await page.evaluate(
+          (point) => document.elementFromPoint(...point) === window.testHost(),
+          CONTROLS_LEFT_OF_FRAME
+        ),
+        hiddenOnSlide: await page.evaluate(() => {
+          const hidden = document.querySelector("[data-igbp-hidden]");
+          return (
+            hidden && [...document.getElementById("strip").children].indexOf(hidden.parentElement)
+          );
+        })
+      };
+    },
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 585 },
+      controlsLeftOfFrame: false,
+      hiddenOnSlide: 2
+    }
+  },
   {
     name: "reel under the pointer gets the controls at its box",
     html: reelsViewer,
