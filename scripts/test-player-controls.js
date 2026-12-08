@@ -405,6 +405,32 @@ const cases = [
     expected: { display: "none" }
   },
   {
+    name: "controls do not follow the pointer past the follow window while the pointer rests on them",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.hover(await page.control(".play"));
+      await page.evaluate(() => window.goTo(0));
+      await delay(FOLLOW_WINDOW_MS + 500);
+      await page.evaluate(() => window.goTo(1));
+      await delay(SLIDE_MS);
+      return page.host();
+    },
+    expected: { display: "none" }
+  },
+  {
+    name: "a scrolled page whose body has overflow set does not clip the controls",
+    html: `<!doctype html><html style="height: 100%"><body style="margin: 0; height: 100%; overflow-y: scroll; background: #000">
+      <video id="video" style="position: absolute; left: 100px; top: 1000px; width: 468px; height: 585px; background: #345"></video>
+      <div style="height: 3000px"></div></body></html>`,
+    run: async (page) => {
+      await page.evaluate(() => window.scrollTo(0, 800));
+      await delay(100);
+      return hoverAndRead([300, 400])(page);
+    },
+    expected: { display: "block", left: 100, top: 200, width: 468, height: 585 }
+  },
+  {
     name: "a playing muted video gets its sound after the first click on the page",
     html: page(feedVideo + playMuted),
     run: async (page) => {

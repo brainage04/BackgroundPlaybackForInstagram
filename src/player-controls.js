@@ -940,10 +940,17 @@
   function clippingAncestors() {
     const list = [];
     const limit = document.fullscreenElement?.contains(video) ? document.fullscreenElement : null;
-    for (let node = video.parentElement; node; node = node.parentElement) {
+    // The overflow of <body> and <html> goes to the viewport, so the walk stops below them.
+    for (
+      let node = video.parentElement;
+      node && node !== document.body;
+      node = node.parentElement
+    ) {
       const { overflowX, overflowY } = getComputedStyle(node);
-      if (overflowX !== "visible" || overflowY !== "visible") {
-        list.push(node);
+      const x = overflowX !== "visible";
+      const y = overflowY !== "visible";
+      if (x || y) {
+        list.push({ node, x, y });
       }
       if (node === limit) {
         break;
@@ -955,12 +962,19 @@
   function visibleRect() {
     const box = video.getBoundingClientRect();
     let { left, top, right, bottom } = box;
-    for (const node of clippers) {
+    for (const { node, x, y } of clippers) {
+      if (!node.isConnected) {
+        continue;
+      }
       const clip = node.getBoundingClientRect();
-      left = Math.max(left, clip.left);
-      top = Math.max(top, clip.top);
-      right = Math.min(right, clip.right);
-      bottom = Math.min(bottom, clip.bottom);
+      if (x) {
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (y) {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
     }
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
@@ -1004,14 +1018,20 @@
 
   // A carousel moves its slides under a pointer that stays still, so when the video the
   // controls were on leaves the frame, the video now under the pointer gets them. Polling
-  // for it ends when the controls' hide timer fires.
+  // for it ends HIDE_AFTER_MS after it started, or when the controls hide.
   const FOLLOW_POINTER_MS = 100;
   const pointer = { x: 0, y: 0 };
   let followTimer = 0;
+  let followUntil = 0;
+
+  function followPointerSoon() {
+    followUntil = performance.now() + HIDE_AFTER_MS;
+    followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+  }
 
   function followPointer() {
     followTimer = 0;
-    if (video) {
+    if (video || performance.now() > followUntil) {
       return;
     }
     const target = videoAt(pointer.x, pointer.y);
@@ -1029,13 +1049,13 @@
       return;
     }
     if (!place()) {
-      followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+      followPointerSoon();
       return;
     }
     if (performance.now() - lastOverlayScan > 400) {
       scanOverlays();
       if (!place()) {
-        followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+        followPointerSoon();
         return;
       }
     }
