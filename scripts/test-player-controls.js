@@ -210,6 +210,28 @@ const hoverAndRead = (point) => async (page) => {
   return page.host();
 };
 
+// A video element larger than the frame Instagram shows, which an ancestor clips, with the
+// like row and caption under the frame.
+const croppedPost = (videoLeft, videoWidth) =>
+  page(`
+  <div style="position: absolute; left: 100px; top: 50px; width: 468px; height: 500px; overflow: hidden">
+    <video id="video" style="position: absolute; left: ${videoLeft}px; top: 0; width: ${videoWidth}px; height: 585px; background: #345"></video>
+  </div>
+  <div id="like" style="position: absolute; left: 100px; top: 585px; width: 60px; height: 40px"></div>
+  <div id="caption" style="position: absolute; left: 100px; top: 630px; width: 300px; height: 30px"></div>`);
+
+// What is on top at the middle of the like button and the caption, by element id.
+const topIds = () =>
+  ["like", "caption"].map((id) => {
+    const { left, top, width, height } = document.getElementById(id).getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2).id || "other";
+  });
+
+const hoverThenHitTest = (point) => async (page) => {
+  await page.hover(point);
+  return { host: await page.host(), top: await page.evaluate(topIds) };
+};
+
 const cases = [
   {
     name: "reel under the pointer gets the controls at its box",
@@ -259,6 +281,24 @@ const cases = [
       );
     },
     expected: true
+  },
+  {
+    name: "controls on a video taller than its frame stop at the frame, and the like row below is clickable",
+    html: croppedPost(0, 468),
+    run: hoverThenHitTest([300, 300]),
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 500 },
+      top: ["like", "caption"]
+    }
+  },
+  {
+    name: "controls on a video wider than its frame stop at the frame's sides",
+    html: croppedPost(-60, 588),
+    run: hoverThenHitTest([300, 300]),
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 500 },
+      top: ["like", "caption"]
+    }
   },
   {
     name: "a playing muted video gets its sound after the first click on the page",

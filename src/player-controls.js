@@ -318,6 +318,7 @@
   let fitKey = "";
   let lastOverlayScan = 0;
   let bottomInset = 0;
+  let clippers = [];
   let barOverBottom = false;
   let userMuted = false;
   let chosenVolume = null;
@@ -932,8 +933,42 @@
     });
   }
 
-  function scanOverlays(rect) {
+  // Instagram can make the video element larger than the frame it shows, and clip the
+  // rest with an ancestor. The controls follow the part that is shown, so they never sit
+  // over the like row or the caption below the frame. The clipping ancestors are found
+  // a few times a second, like the overlays, and only their boxes are read every frame.
+  function clippingAncestors() {
+    const list = [];
+    const limit = document.fullscreenElement?.contains(video) ? document.fullscreenElement : null;
+    for (let node = video.parentElement; node; node = node.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(node);
+      if (overflowX !== "visible" || overflowY !== "visible") {
+        list.push(node);
+      }
+      if (node === limit) {
+        break;
+      }
+    }
+    return list;
+  }
+
+  function visibleRect() {
+    const box = video.getBoundingClientRect();
+    let { left, top, right, bottom } = box;
+    for (const node of clippers) {
+      const clip = node.getBoundingClientRect();
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function scanOverlays() {
     lastOverlayScan = performance.now();
+    clippers = clippingAncestors();
+    const rect = visibleRect();
     if (onStoryPage()) {
       restoreCornerButtons();
       bottomInset = storyFooterInset(rect);
@@ -948,7 +983,7 @@
   }
 
   function place() {
-    const rect = video.getBoundingClientRect();
+    const rect = visibleRect();
     const height = rect.height - bottomInset;
     if (
       !video.isConnected ||
@@ -973,7 +1008,7 @@
       return;
     }
     if (performance.now() - lastOverlayScan > 400) {
-      scanOverlays(video.getBoundingClientRect());
+      scanOverlays();
       if (!place()) {
         return;
       }
@@ -989,7 +1024,7 @@
       video = target;
       fitKey = "";
       bottomInset = 0;
-      scanOverlays(video.getBoundingClientRect());
+      scanOverlays();
       if (!place()) {
         return;
       }
