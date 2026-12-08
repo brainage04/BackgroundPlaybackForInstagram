@@ -1003,20 +1003,22 @@
   }
 
   // A carousel moves its slides under a pointer that stays still, so when the video the
-  // controls were on leaves the frame, the video now under the pointer gets them.
+  // controls were on leaves the frame, the video now under the pointer gets them. Polling
+  // for it ends when the controls' hide timer fires.
   const FOLLOW_POINTER_MS = 100;
-  const pointer = { x: 0, y: 0, at: -Infinity };
+  const pointer = { x: 0, y: 0 };
   let followTimer = 0;
 
   function followPointer() {
     followTimer = 0;
-    if (video || performance.now() - pointer.at > HIDE_AFTER_MS) {
+    if (video) {
       return;
     }
     const target = videoAt(pointer.x, pointer.y);
     if (target) {
       show(target);
-    } else {
+    }
+    if (!video) {
       followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
     }
   }
@@ -1155,7 +1157,6 @@
     (event) => {
       pointer.x = event.clientX;
       pointer.y = event.clientY;
-      pointer.at = performance.now();
       if (scrubbing || adjustingVolume) {
         return;
       }

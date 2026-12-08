@@ -239,10 +239,14 @@ const NEXT_BUTTON = [545, 335];
 // Where the slid-away video's full screen button sits, just left of the frame.
 const CONTROLS_LEFT_OF_FRAME = [72, 611];
 const SLIDE_MS = 500;
+const SLOW_SLIDE_MS = 1000;
+const LEFT_EDGE_OF_FRAME = [110, 300];
+const FOLLOW_WINDOW_MS = 2500;
 
-const carousel = page(`
+const carouselSlidingFor = (slideMs) =>
+  page(`
   <div id="viewport" style="position: absolute; left: 100px; top: 50px; width: 468px; height: 585px; overflow: hidden">
-    <div id="strip" style="display: flex; width: 1404px; height: 100%; transition: transform 300ms linear"></div>
+    <div id="strip" style="display: flex; width: 1404px; height: 100%; transition: transform ${slideMs}ms linear"></div>
     <button id="next" style="position: absolute; right: 8px; top: 270px; width: 30px; height: 30px"></button>
   </div>
   <div id="like" style="position: absolute; left: 100px; top: 645px; width: 60px; height: 40px"></div>
@@ -271,14 +275,15 @@ const carousel = page(`
         [...strip.children].forEach((slide, i) => {
           if (Math.abs(i - shown) > 1) slide.innerHTML = "";
         });
-      }, 350);
+      }, ${slideMs} + 50);
     };
     window.goTo(1);
     strip.style.transition = "none";
     strip.offsetWidth;
-    strip.style.transition = "";
+    strip.style.transition = "transform ${slideMs}ms linear";
     document.getElementById("next").addEventListener("click", () => window.goTo(shown + 1));
   </script>`);
+const carousel = carouselSlidingFor(300);
 
 const cases = [
   {
@@ -374,6 +379,30 @@ const cases = [
       host: { display: "block", left: 100, top: 50, width: 468, height: 500 },
       top: ["like", "caption"]
     }
+  },
+  {
+    name: "a carousel slide moving under a pointer on its departing side still ends with controls",
+    html: carouselSlidingFor(SLOW_SLIDE_MS),
+    run: async (page) => {
+      await page.hover(LEFT_EDGE_OF_FRAME);
+      await page.evaluate(() => window.goTo(2));
+      await delay(SLOW_SLIDE_MS + 400);
+      return page.host();
+    },
+    expected: { display: "block", left: 100, top: 50, width: 468, height: 585 }
+  },
+  {
+    name: "controls do not come back to a video that arrives under a still pointer after the follow window",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.evaluate(() => window.goTo(0));
+      await delay(FOLLOW_WINDOW_MS + 500);
+      await page.evaluate(() => window.goTo(1));
+      await delay(SLIDE_MS);
+      return page.host();
+    },
+    expected: { display: "none" }
   },
   {
     name: "a playing muted video gets its sound after the first click on the page",
