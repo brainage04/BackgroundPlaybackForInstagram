@@ -17,13 +17,16 @@
     "reload:extension": "node scripts/reload-extension.js",
     "render:store-assets": "node scripts/render-store-assets.js",
     "render:store-screenshots": "node scripts/render-store-screenshots.js",
-    "test": "node scripts/test-player-controls.js"
+    "test": "node scripts/test-player-controls.js",
+    "test:tear": "tear test scripts/extension.tear.ts --runs 50"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.3.1",
     "@eslint/js": "^10.0.1",
     "chrome-remote-interface": "^0.33.3",
     "eslint": "^10.7.0",
     "globals": "^17.7.0",
+    "playwright": "^1.66.0",
     "prettier": "^3.9.6"
   }
 }
