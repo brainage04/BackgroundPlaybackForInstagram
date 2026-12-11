@@ -60,6 +60,8 @@ npm run check
 
 `npm test` loads the extension into headless Chromium, serves fixture pages at Instagram URLs, moves and clicks the pointer over them and checks what the controls do. Set `CHROME_BIN` to a Chromium executable if `chromium` is not on the path - Google Chrome ignores `--load-extension`.
 
+`npm run test:tear` runs the stateful Tear model suite (`scripts/extension.tear.ts`) against an offline single-page fixture in headless Chromium. It requires Bun on `PATH` and `CHROME_BIN` set to a Chromium executable.
+
 Use `npm run lint` or `npm run format:check` to run one check, and `npm run format` to apply Prettier formatting.
 
 The extension has no build step. After editing, reload it in `chrome://extensions`, or run `npm run reload:extension` while Chrome is running with `--remote-debugging-port=9222`. Set `EXTENSION_ID`, `EXTENSION_NAME`, or `CDP_PORT` to override how it finds the extension.
