@@ -318,6 +318,7 @@
   let fitKey = "";
   let lastOverlayScan = 0;
   let bottomInset = 0;
+  let clippers = [];
   let barOverBottom = false;
   let userMuted = false;
   let chosenVolume = null;
@@ -932,8 +933,56 @@
     });
   }
 
-  function scanOverlays(rect) {
+  // Instagram can make the video element larger than the frame it shows, and clip the
+  // rest with an ancestor. The controls follow the part that is shown, so they never sit
+  // over the like row or the caption below the frame. The clipping ancestors are found
+  // a few times a second, like the overlays, and only their boxes are read every frame.
+  function clippingAncestors() {
+    const list = [];
+    const limit = document.fullscreenElement?.contains(video) ? document.fullscreenElement : null;
+    // The overflow of <body> and <html> goes to the viewport, so the walk stops below them.
+    for (
+      let node = video.parentElement;
+      node && node !== document.body;
+      node = node.parentElement
+    ) {
+      const { overflowX, overflowY } = getComputedStyle(node);
+      const x = overflowX !== "visible";
+      const y = overflowY !== "visible";
+      if (x || y) {
+        list.push({ node, x, y });
+      }
+      if (node === limit) {
+        break;
+      }
+    }
+    return list;
+  }
+
+  function visibleRect() {
+    const box = video.getBoundingClientRect();
+    let { left, top, right, bottom } = box;
+    for (const { node, x, y } of clippers) {
+      if (!node.isConnected) {
+        continue;
+      }
+      const clip = node.getBoundingClientRect();
+      if (x) {
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (y) {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+    }
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function scanOverlays() {
     lastOverlayScan = performance.now();
+    clippers = clippingAncestors();
+    const rect = visibleRect();
     if (onStoryPage()) {
       restoreCornerButtons();
       bottomInset = storyFooterInset(rect);
@@ -948,7 +997,7 @@
   }
 
   function place() {
-    const rect = video.getBoundingClientRect();
+    const rect = visibleRect();
     const height = rect.height - bottomInset;
     if (
       !video.isConnected ||
@@ -967,14 +1016,46 @@
     return true;
   }
 
+  // A carousel moves its slides under a pointer that stays still, so when the video the
+  // controls were on leaves the frame, the video now under the pointer gets them. Polling
+  // for it ends HIDE_AFTER_MS after it started, or when the controls hide.
+  const FOLLOW_POINTER_MS = 100;
+  const pointer = { x: 0, y: 0 };
+  let followTimer = 0;
+  let followUntil = 0;
+
+  function followPointerSoon() {
+    followUntil = performance.now() + HIDE_AFTER_MS;
+    followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+  }
+
+  function followPointer() {
+    followTimer = 0;
+    if (video || performance.now() > followUntil) {
+      return;
+    }
+    const target = videoAt(pointer.x, pointer.y);
+    if (target) {
+      show(target);
+    }
+    if (!video) {
+      followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
+    }
+  }
+
   function tick() {
     frame = 0;
-    if (!video || !place()) {
+    if (!video) {
+      return;
+    }
+    if (!place()) {
+      followPointerSoon();
       return;
     }
     if (performance.now() - lastOverlayScan > 400) {
-      scanOverlays(video.getBoundingClientRect());
+      scanOverlays();
       if (!place()) {
+        followPointerSoon();
         return;
       }
     }
@@ -989,7 +1070,7 @@
       video = target;
       fitKey = "";
       bottomInset = 0;
-      scanOverlays(video.getBoundingClientRect());
+      scanOverlays();
       if (!place()) {
         return;
       }
@@ -1005,6 +1086,7 @@
   }
 
   function hide() {
+    clearTimeout(followTimer);
     host.style.display = "none";
     cancelAnimationFrame(frame);
     frame = 0;
@@ -1074,12 +1156,20 @@
     });
   }
 
+  // In a direct message thread a video inside a link is a preview card, such as a shared
+  // story or reel. The whole card is the link, so controls laid over its bottom edge would
+  // take the clicks that open it.
+  function isLinkCard(target) {
+    return location.pathname.startsWith("/direct/") && target.closest("a[href]") !== null;
+  }
+
   function videoAt(x, y) {
     const stack = document.elementsFromPoint(x, y);
     const index = stack.findIndex(
       (element) =>
         element instanceof HTMLVideoElement &&
-        element.getBoundingClientRect().width >= MIN_VIDEO_WIDTH
+        element.getBoundingClientRect().width >= MIN_VIDEO_WIDTH &&
+        !isLinkCard(element)
     );
     if (index < 0) {
       return undefined;
@@ -1093,6 +1183,8 @@
   window.addEventListener(
     "pointermove",
     (event) => {
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
       if (scrubbing || adjustingVolume) {
         return;
       }
