@@ -74,6 +74,8 @@
   let renderSeq = 0;
   let nextVideoId = 1;
   let pending = Promise.resolve();
+  let deferredGate = null;
+  let dragDuringTransitionCount = 0;
   const activeResources = [];
 
   const currentVideo = () => app.querySelector("#current-video");
@@ -161,10 +163,19 @@
         dragStart = event.clientX;
         dragged = false;
       });
+      viewport.addEventListener("pointermove", () => {
+        if (dragStart !== null && deferredGate !== null) {
+          dragDuringTransitionCount++;
+        }
+      });
       viewport.addEventListener("pointerup", (event) => {
         if (dragStart !== null && Math.abs(event.clientX - dragStart) > SWIPE_DISTANCE_PX) {
           dragged = true;
-          pending = window.offline.swipe(event.clientX < dragStart ? 1 : -1);
+          if (deferredGate !== null) {
+            dragDuringTransitionCount++;
+          } else {
+            pending = window.offline.swipe(event.clientX < dragStart ? 1 : -1);
+          }
         }
         dragStart = null;
       });
@@ -189,13 +200,19 @@
     }
   }
 
-  async function render(nextRoute, nextSlide, { deferMs = 0, keepOldDuringDefer = false } = {}) {
+  async function render(
+    nextRoute,
+    nextSlide,
+    { deferMs = 0, keepOldDuringDefer = false, gate = null } = {}
+  ) {
     const seq = ++renderSeq;
     if (!keepOldDuringDefer) {
       cleanupMedia();
       app.innerHTML = "";
     }
-    if (deferMs > 0) {
+    if (gate) {
+      await gate;
+    } else if (deferMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, deferMs));
     }
     if (seq !== renderSeq) {
@@ -296,6 +313,34 @@
       const nextSlide = nextRoute === "feed" ? DEFAULT_FEED_SLIDE : slide;
       pending = render(nextRoute, nextSlide, options);
       return pending;
+    },
+    beginDeferredRoute(nextRoute, { keepOldDuringDefer = true } = {}) {
+      const spec = ROUTES[nextRoute];
+      if (!spec) {
+        throw new Error(`Unknown offline route: ${nextRoute}`);
+      }
+      if (deferredGate !== null) {
+        throw new Error("A deferred route transition is already pending");
+      }
+      dragDuringTransitionCount = 0;
+      let release = null;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      deferredGate = { release };
+      history.pushState({}, "", spec.path);
+      const nextSlide = nextRoute === "feed" ? DEFAULT_FEED_SLIDE : slide;
+      pending = render(nextRoute, nextSlide, { keepOldDuringDefer, gate });
+    },
+    commitDeferredRoute() {
+      if (deferredGate === null) {
+        throw new Error("No deferred route transition is pending");
+      }
+      const { release } = deferredGate;
+      const observedEvents = dragDuringTransitionCount;
+      deferredGate = null;
+      release();
+      return { observedEvents };
     },
     swipe(delta) {
       if (route !== "feed") {

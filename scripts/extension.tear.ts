@@ -13,6 +13,8 @@ const SWIPE_STEPS = 3;
 const EXTENSION_READY_TIMEOUT_MS = 5_000;
 const EXTENSION_READY_POLL_MS = 25;
 const IN_FLIGHT_DEFER_MS = 30;
+const RAPID_MID_DEFER_MS = 5;
+const FOREGROUND_CHOICE_WEIGHT = 3;
 const BOX_TOLERANCE_PX = 1;
 const OUTSIDE_PROBE_VERTICAL_RATIO = 0.25;
 
@@ -345,7 +347,7 @@ const browserHost = host<App, Action, null, ObserveSnapshot>({
         app.expectedRoute = "reels";
         app.expectHiddenOverlay = true;
         await page.evaluate(
-          `Promise.all([offline.route("story", { deferMs: ${IN_FLIGHT_DEFER_MS / 2} }), offline.route("profile", { deferMs: 5 }), offline.route("reels")])`
+          `Promise.all([offline.route("story", { deferMs: ${IN_FLIGHT_DEFER_MS / 2} }), offline.route("profile", { deferMs: ${RAPID_MID_DEFER_MS} }), offline.route("reels")])`
         );
         break;
       case "pop":
@@ -413,8 +415,23 @@ const browserHost = host<App, Action, null, ObserveSnapshot>({
       }
       case "swipe-during-route": {
         const geometry = await readGeometry(page);
-        await swipeSection(page, geometry.section, 1);
-        await page.evaluate('void offline.route("profile")');
+        const startX = geometry.section.swipeRightX;
+        const endX = geometry.section.swipeLeftX;
+        await page.mouse.move(startX, geometry.section.centerY);
+        await page.mouse.down();
+        await page.evaluate('offline.beginDeferredRoute("profile", { keepOldDuringDefer: true })');
+        await page.mouse.move(endX, geometry.section.centerY, { steps: SWIPE_STEPS });
+        await page.mouse.up();
+        const marker: unknown = await page.evaluate("offline.commitDeferredRoute()");
+        const observedEvents =
+          typeof marker === "object" && marker !== null && "observedEvents" in marker
+            ? Number((marker as { observedEvents: unknown }).observedEvents)
+            : 0;
+        if (!(observedEvents > 0)) {
+          throw new Error(
+            `swipe-during-route did not overlap deferred route transition (observedEvents=${observedEvents})`
+          );
+        }
         app.expectedRoute = "profile";
         app.expectHiddenOverlay = true;
         break;
@@ -649,7 +666,9 @@ export default test<Action, Record<string, never>, { extension: typeof browserHo
       if (snap.hasVideo) {
         hiddenOps.push("play", "pause");
       }
-      return hiddenOps.map((op) => choice<Action>({ op }, op === "foreground" ? 3 : 1));
+      return hiddenOps.map((op) =>
+        choice<Action>({ op }, op === "foreground" ? FOREGROUND_CHOICE_WEIGHT : 1)
+      );
     }
 
     const foregroundOps: Op[] = [
