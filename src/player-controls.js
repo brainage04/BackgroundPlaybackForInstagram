@@ -1156,12 +1156,20 @@
     });
   }
 
+  // In a direct message thread a video inside a link is a preview card, such as a shared
+  // story or reel. The whole card is the link, so controls laid over its bottom edge would
+  // take the clicks that open it.
+  function isLinkCard(target) {
+    return location.pathname.startsWith("/direct/") && target.closest("a[href]") !== null;
+  }
+
   function videoAt(x, y) {
     const stack = document.elementsFromPoint(x, y);
     const index = stack.findIndex(
       (element) =>
         element instanceof HTMLVideoElement &&
-        element.getBoundingClientRect().width >= MIN_VIDEO_WIDTH
+        element.getBoundingClientRect().width >= MIN_VIDEO_WIDTH &&
+        !isLinkCard(element)
     );
     if (index < 0) {
       return undefined;

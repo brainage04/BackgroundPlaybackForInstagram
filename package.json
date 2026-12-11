@@ -17,7 +17,7 @@
     "reload:extension": "node scripts/reload-extension.js",
     "render:store-assets": "node scripts/render-store-assets.js",
     "render:store-screenshots": "node scripts/render-store-screenshots.js",
-    "test": "node scripts/test-player-controls.js"
+    "test": "node scripts/test-player-controls.js && node scripts/test-instagram-e2e.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
