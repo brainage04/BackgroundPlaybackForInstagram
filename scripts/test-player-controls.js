@@ -1,45 +1,10 @@
 // Loads the extension into headless Chromium, serves fixture pages at instagram.com URLs so
 // the content scripts run, drives the pointer over them and checks what the controls do.
-const { execFileSync, spawn } = require("child_process");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
 const CDP = require("chrome-remote-interface");
+const { delay, pageHelpers, startChrome, testPage } = require("./lib/browser");
 
-const root = path.resolve(__dirname, "..");
 const PAGE_URL = "https://www.instagram.com/igbp-test/";
 const STORY_URL = "https://www.instagram.com/stories/igbp-test/1/";
-
-// Branded Google Chrome ignores --load-extension since version 137, so this needs Chromium.
-const chromeCandidates = [process.env.CHROME_BIN, "chromium", "chromium-browser"].filter(Boolean);
-
-function findChrome() {
-  for (const candidate of chromeCandidates) {
-    try {
-      execFileSync("which", [candidate], { stdio: "ignore" });
-      return candidate;
-    } catch {
-      // Try the next candidate.
-    }
-  }
-  throw new Error("Could not find Chromium. Set CHROME_BIN to a Chromium executable.");
-}
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// Runs in every fixture page before the extension. The controls' shadow root is closed, so
-// tests open it to find the controls' positions.
-const pageHelpers = `
-  {
-    const attachShadow = Element.prototype.attachShadow;
-    Element.prototype.attachShadow = function (init) {
-      return attachShadow.call(this, { ...init, mode: "open" });
-    };
-    window.testHost = () =>
-      [...document.querySelectorAll("div")].find((element) => element.style.zIndex === "2147483647");
-  }`;
 
 const videoStyle = (left, top, width, height) =>
   `position: absolute; left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px; background: #345;`;
@@ -127,90 +92,114 @@ const shortStory = page(`
     <video id="video" style="width: 100%; height: 100%; background: #345"></video>
   </section>`);
 
-function readHost() {
-  const host = window.testHost();
-  if (!host || host.style.display !== "block") {
-    return { display: "none" };
-  }
-  const box = host.getBoundingClientRect();
-  return {
-    display: "block",
-    left: Math.round(box.left),
-    top: Math.round(box.top),
-    width: Math.round(box.width),
-    height: Math.round(box.height)
-  };
-}
-
-function testPage(client, errors, release) {
-  const { Input, Runtime } = client;
-  const evaluate = async (fn, ...args) => {
-    const { result, exceptionDetails } = await Runtime.evaluate({
-      expression: `(${fn})(...${JSON.stringify(args)})`,
-      awaitPromise: true,
-      returnByValue: true
-    });
-    if (exceptionDetails) {
-      throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
-    }
-    return result.value;
-  };
-  const mouse = (type, [x, y], buttons = 0) =>
-    Input.dispatchMouseEvent({
-      type,
-      x,
-      y,
-      buttons,
-      button: type === "mouseMoved" && !buttons ? "none" : "left",
-      clickCount: type === "mouseMoved" ? 0 : 1
-    });
-  const box = (selector) =>
-    evaluate((selector) => {
-      const { left, top, right, bottom } = window
-        .testHost()
-        .shadowRoot.querySelector(selector)
-        .getBoundingClientRect();
-      return { left, top, right, bottom, x: (left + right) / 2, y: (top + bottom) / 2 };
-    }, selector);
-  return {
-    errors,
-    evaluate,
-    mouse,
-    box,
-    release,
-    host: () => evaluate(readHost),
-    async control(selector) {
-      const { x, y } = await box(selector);
-      return [x, y];
-    },
-    async hover([x, y]) {
-      await mouse("mouseMoved", [x - 5, y]);
-      await mouse("mouseMoved", [x, y]);
-      await delay(200);
-    },
-    async click(point) {
-      await mouse("mouseMoved", point);
-      await mouse("mousePressed", point, 1);
-      await mouse("mouseReleased", point);
-      await delay(200);
-    },
-    waitForPlaying: () =>
-      evaluate(
-        () =>
-          new Promise((resolve) => {
-            const check = () => (window.playing ? resolve() : setTimeout(check, 20));
-            check();
-          })
-      )
-  };
-}
-
 const hoverAndRead = (point) => async (page) => {
   await page.hover(point);
   return page.host();
 };
 
+// A video element larger than the frame Instagram shows, which an ancestor clips, with the
+// like row and caption under the frame.
+const croppedPost = (videoLeft, videoWidth) =>
+  page(`
+  <div style="position: absolute; left: 100px; top: 50px; width: 468px; height: 500px; overflow: hidden">
+    <video id="video" style="position: absolute; left: ${videoLeft}px; top: 0; width: ${videoWidth}px; height: 585px; background: #345"></video>
+  </div>
+  <div id="like" style="position: absolute; left: 100px; top: 585px; width: 60px; height: 40px"></div>
+  <div id="caption" style="position: absolute; left: 100px; top: 630px; width: 300px; height: 30px"></div>`);
+
+// What is on top at the middle of the like button and the caption, by element id.
+const topIds = () =>
+  ["like", "caption"].map((id) => {
+    const { left, top, width, height } = document.getElementById(id).getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2).id || "other";
+  });
+
+const hoverThenHitTest = (point) => async (page) => {
+  await page.hover(point);
+  return { host: await page.host(), top: await page.evaluate(topIds) };
+};
+
+// A carousel like Instagram's: slides in a row inside an overflow-hidden viewport, moved
+// with a transform, mounted when they are next to the one shown and unmounted later. Slides
+// 1 and 2 hold videos with Instagram's mute button in the bottom-right corner.
+const NEXT_BUTTON = [545, 335];
+// Where the slid-away video's full screen button sits, just left of the frame.
+const CONTROLS_LEFT_OF_FRAME = [72, 611];
+const SLIDE_MS = 500;
+const SLOW_SLIDE_MS = 1000;
+const LEFT_EDGE_OF_FRAME = [110, 300];
+const FOLLOW_WINDOW_MS = 2500;
+
+const carouselSlidingFor = (slideMs) =>
+  page(`
+  <div id="viewport" style="position: absolute; left: 100px; top: 50px; width: 468px; height: 585px; overflow: hidden">
+    <div id="strip" style="display: flex; width: 1404px; height: 100%; transition: transform ${slideMs}ms linear"></div>
+    <button id="next" style="position: absolute; right: 8px; top: 270px; width: 30px; height: 30px"></button>
+  </div>
+  <div id="like" style="position: absolute; left: 100px; top: 645px; width: 60px; height: 40px"></div>
+  <div id="caption" style="position: absolute; left: 100px; top: 690px; width: 300px; height: 30px"></div>
+  <script>
+    const strip = document.getElementById("strip");
+    const hasVideo = [false, true, true];
+    let shown = 0;
+    function mount(index) {
+      if (strip.children[index].firstChild) return;
+      strip.children[index].innerHTML = hasVideo[index]
+        ? '<video style="width: 468px; height: 585px; background: #345; display: block"></video>' +
+          '<div class="mute" style="position: absolute; right: 12px; bottom: 12px; width: 28px; height: 28px"></div>'
+        : '<div style="width: 468px; height: 585px; background: #543"></div>';
+    }
+    for (let i = 0; i < 3; i++) {
+      const slide = document.createElement("div");
+      slide.style.cssText = "position: relative; flex: none; width: 468px; height: 585px";
+      strip.append(slide);
+    }
+    window.goTo = (index) => {
+      shown = index;
+      [index - 1, index, index + 1].filter((i) => i >= 0 && i < 3).forEach(mount);
+      strip.style.transform = "translateX(" + -468 * index + "px)";
+      setTimeout(() => {
+        [...strip.children].forEach((slide, i) => {
+          if (Math.abs(i - shown) > 1) slide.innerHTML = "";
+        });
+      }, ${slideMs} + 50);
+    };
+    window.goTo(1);
+    strip.style.transition = "none";
+    strip.offsetWidth;
+    strip.style.transition = "transform ${slideMs}ms linear";
+    document.getElementById("next").addEventListener("click", () => window.goTo(shown + 1));
+  </script>`);
+const carousel = carouselSlidingFor(300);
+
 const cases = [
+  {
+    name: "after flicking to the next carousel slide, the controls move to its video under the still pointer",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.click(NEXT_BUTTON);
+      await delay(SLIDE_MS + 200);
+      return {
+        host: await page.host(),
+        controlsLeftOfFrame: await page.evaluate(
+          (point) => document.elementFromPoint(...point) === window.testHost(),
+          CONTROLS_LEFT_OF_FRAME
+        ),
+        hiddenOnSlide: await page.evaluate(() => {
+          const hidden = document.querySelector("[data-igbp-hidden]");
+          return (
+            hidden && [...document.getElementById("strip").children].indexOf(hidden.parentElement)
+          );
+        })
+      };
+    },
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 585 },
+      controlsLeftOfFrame: false,
+      hiddenOnSlide: 2
+    }
+  },
   {
     name: "reel under the pointer gets the controls at its box",
     html: reelsViewer,
@@ -259,6 +248,74 @@ const cases = [
       );
     },
     expected: true
+  },
+  {
+    name: "controls on a video taller than its frame stop at the frame, and the like row below is clickable",
+    html: croppedPost(0, 468),
+    run: hoverThenHitTest([300, 300]),
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 500 },
+      top: ["like", "caption"]
+    }
+  },
+  {
+    name: "controls on a video wider than its frame stop at the frame's sides",
+    html: croppedPost(-60, 588),
+    run: hoverThenHitTest([300, 300]),
+    expected: {
+      host: { display: "block", left: 100, top: 50, width: 468, height: 500 },
+      top: ["like", "caption"]
+    }
+  },
+  {
+    name: "a carousel slide moving under a pointer on its departing side still ends with controls",
+    html: carouselSlidingFor(SLOW_SLIDE_MS),
+    run: async (page) => {
+      await page.hover(LEFT_EDGE_OF_FRAME);
+      await page.evaluate(() => window.goTo(2));
+      await delay(SLOW_SLIDE_MS + 400);
+      return page.host();
+    },
+    expected: { display: "block", left: 100, top: 50, width: 468, height: 585 }
+  },
+  {
+    name: "controls do not come back to a video that arrives under a still pointer after the follow window",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.evaluate(() => window.goTo(0));
+      await delay(FOLLOW_WINDOW_MS + 500);
+      await page.evaluate(() => window.goTo(1));
+      await delay(SLIDE_MS);
+      return page.host();
+    },
+    expected: { display: "none" }
+  },
+  {
+    name: "controls do not follow the pointer past the follow window while the pointer rests on them",
+    html: carousel,
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.hover(await page.control(".play"));
+      await page.evaluate(() => window.goTo(0));
+      await delay(FOLLOW_WINDOW_MS + 500);
+      await page.evaluate(() => window.goTo(1));
+      await delay(SLIDE_MS);
+      return page.host();
+    },
+    expected: { display: "none" }
+  },
+  {
+    name: "a scrolled page whose body has overflow set does not clip the controls",
+    html: `<!doctype html><html style="height: 100%"><body style="margin: 0; height: 100%; overflow-y: scroll; background: #000">
+      <video id="video" style="position: absolute; left: 100px; top: 1000px; width: 468px; height: 585px; background: #345"></video>
+      <div style="height: 3000px"></div></body></html>`,
+    run: async (page) => {
+      await page.evaluate(() => window.scrollTo(0, 800));
+      await delay(100);
+      return hoverAndRead([300, 400])(page);
+    },
+    expected: { display: "block", left: 100, top: 200, width: 468, height: 585 }
   },
   {
     name: "a playing muted video gets its sound after the first click on the page",
@@ -439,37 +496,6 @@ const cases = [
     expected: { fullscreen: true, gap: 0 }
   }
 ];
-
-async function startChrome() {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "igbp-test-"));
-  const chrome = spawn(
-    findChrome(),
-    [
-      "--headless=new",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profile}`,
-      `--load-extension=${root}`,
-      `--disable-extensions-except=${root}`,
-      "--window-size=1600,900",
-      "about:blank"
-    ],
-    { stdio: "ignore" }
-  );
-  const portFile = path.join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) {
-    await delay(100);
-  }
-  const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);
-  const stop = async () => {
-    const exited = new Promise((resolve) => chrome.once("exit", resolve));
-    chrome.kill();
-    await exited;
-    fs.rmSync(profile, { recursive: true, force: true });
-  };
-  return { port, stop };
-}
 
 async function runCase(client, testCase) {
   const { Fetch, Page, Runtime } = client;
