@@ -6,14 +6,19 @@
 (() => {
   "use strict";
 
+  // Instagram drops a video without revoking its URL, and Chrome then frees the MediaSource
+  // with everything it buffered. A strong reference here would keep every video ever shown,
+  // so the registry holds weak ones.
   const sourcesByUrl = new Map();
+  const forgetUrl = new FinalizationRegistry((url) => sourcesByUrl.delete(url));
   const buffersBySource = new WeakMap();
 
   const createObjectURL = URL.createObjectURL;
   URL.createObjectURL = function (object) {
     const url = createObjectURL.call(this, object);
     if (object instanceof MediaSource) {
-      sourcesByUrl.set(url, object);
+      sourcesByUrl.set(url, new WeakRef(object));
+      forgetUrl.register(object, url);
     }
     return url;
   };
@@ -36,7 +41,7 @@
   Object.defineProperty(window, Symbol.for("instagram-background-playback.mediaSources"), {
     value: {
       videoBuffersFor(video) {
-        const source = sourcesByUrl.get(video.src);
+        const source = sourcesByUrl.get(video.src)?.deref();
         const list = (source && buffersBySource.get(source)) || [];
         return {
           source,
