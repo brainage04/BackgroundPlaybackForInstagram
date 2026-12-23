@@ -19,6 +19,8 @@ const STORY_HREF = `${APP_ORIGIN}${STORY_PATH}?reel_id=archiveDay%3A1`;
 const DM_PATH = "/direct/t/17845001/";
 
 const SETTLE_MS = 1500;
+// Longer than the one second between frames in a background tab.
+const BACKGROUND_FRAME_WAIT_MS = 2500;
 const SLIDE_MS = 400;
 const MIN_PLAYED_SECONDS = 0.3;
 
@@ -331,6 +333,32 @@ const cases = [
       listened: { visibilitychange: 0, blur: 0 },
       paused: false
     }
+  },
+  {
+    name: "animation frames requested in a background tab run there, except cancelled ones",
+    url: `${APP_ORIGIN}/`,
+    background: true,
+    run: async (page, { sendToBackground, bringBack }) => {
+      await sendToBackground();
+      await delay(SETTLE_MS);
+      await page.evaluate(() => {
+        window.frames = { ran: 0, cancelledRan: 0, afterReturn: 0 };
+        for (let i = 0; i < 20; i++) {
+          requestAnimationFrame(() => window.frames.ran++);
+        }
+        cancelAnimationFrame(requestAnimationFrame(() => window.frames.cancelledRan++));
+      });
+      await delay(BACKGROUND_FRAME_WAIT_MS);
+      const { ran, cancelledRan } = await page.evaluate(() => window.frames);
+      await page.evaluate(() => {
+        requestAnimationFrame(() => window.frames.afterReturn++);
+      });
+      await bringBack();
+      await delay(SETTLE_MS);
+      const { afterReturn } = await page.evaluate(() => window.frames);
+      return { ran, cancelledRan, afterReturn };
+    },
+    expected: { ran: 20, cancelledRan: 0, afterReturn: 1 }
   },
   {
     name: "the same app without the extension sees the tab hidden and pauses its video",

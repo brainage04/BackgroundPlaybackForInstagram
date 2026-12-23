@@ -68,6 +68,21 @@ const dimmedVideo = page(`
   ${feedVideo}
   <div style="position: fixed; inset: 0; background: rgb(0 0 0 / 40%)"></div>`);
 
+// Adds videos the way Instagram's player does: a MediaSource behind a blob: URL that is
+// never revoked. The page keeps no reference to either.
+const REMOVED_VIDEOS = 5;
+const mediaSourcePage = page(`<script>
+  window.addVideo = async () => {
+    const video = document.createElement("video");
+    const source = new MediaSource();
+    video.src = URL.createObjectURL(source);
+    document.body.append(video);
+    await new Promise((resolve) => source.addEventListener("sourceopen", resolve, { once: true }));
+    source.addSourceBuffer('video/webm; codecs="vp8"');
+    return { video, source };
+  };
+</script>`);
+
 const dialogOver = (left) =>
   page(`
   ${feedVideo}
@@ -477,6 +492,43 @@ const cases = [
       return { muted, errors: page.errors };
     },
     expected: { muted: true, errors: [] }
+  },
+  {
+    name: "videos the page removed without revoking their MediaSource URLs are freed",
+    html: mediaSourcePage,
+    run: async (page) => {
+      await page.evaluate(async (count) => {
+        window.removed = [];
+        for (let i = 0; i < count; i++) {
+          const { video, source } = await window.addVideo();
+          video.remove();
+          window.removed.push(new WeakRef(video), new WeakRef(source));
+        }
+      }, REMOVED_VIDEOS);
+      await page.collectGarbage();
+      await delay(100);
+      await page.collectGarbage();
+      return page.evaluate(() => window.removed.filter((ref) => ref.deref()).length);
+    },
+    expected: 0
+  },
+  {
+    name: "a video on the page keeps its buffers known for quality changes after a garbage collection",
+    html: mediaSourcePage,
+    run: async (page) => {
+      await page.evaluate(async () => {
+        (await window.addVideo()).video.id = "video";
+      });
+      await page.collectGarbage();
+      await delay(100);
+      await page.collectGarbage();
+      return page.evaluate(() => {
+        const registry = window[Symbol.for("instagram-background-playback.mediaSources")];
+        const { source, buffers } = registry.videoBuffersFor(document.getElementById("video"));
+        return { readyState: source?.readyState, buffers: buffers.length };
+      });
+    },
+    expected: { readyState: "open", buffers: 1 }
   },
   {
     name: "full screen story controls reach the bottom of the screen",

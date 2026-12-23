@@ -54,7 +54,7 @@ function readHost() {
 }
 
 function testPage(client, errors, release) {
-  const { Input, Runtime } = client;
+  const { HeapProfiler, Input, Runtime } = client;
   const evaluate = async (fn, ...args) => {
     const { result, exceptionDetails } = await Runtime.evaluate({
       expression: `(${fn})(...${JSON.stringify(args)})`,
@@ -90,6 +90,7 @@ function testPage(client, errors, release) {
     box,
     release,
     host: () => evaluate(readHost),
+    collectGarbage: () => HeapProfiler.collectGarbage(),
     async control(selector) {
       const { x, y } = await box(selector);
       return [x, y];
