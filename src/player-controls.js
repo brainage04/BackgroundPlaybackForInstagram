@@ -1093,6 +1093,7 @@
     closeMenu();
     restoreCornerButtons();
     video = null;
+    clippers = [];
   }
 
   function scheduleHide() {

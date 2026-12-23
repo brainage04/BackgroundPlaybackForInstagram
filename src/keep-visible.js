@@ -30,49 +30,43 @@
   // Chrome runs no animation frames in a background tab, and Instagram, told the tab is
   // visible, keeps requesting them (about 500 a minute while a reel plays). They would
   // pile up until the tab is shown again, so frames requested in the background run on a
-  // timer instead. Their ids are negative, which Chrome's own never are.
+  // timer instead.
   const BACKGROUND_FRAME_MS = 1000;
   const requestFrame = window.requestAnimationFrame.bind(window);
   const cancelFrame = window.cancelAnimationFrame.bind(window);
-  let backgroundFrames = new Map();
-  let runningFrames = null;
-  let lastBackgroundId = 0;
+  const backgroundFrames = new Map();
+  let backgroundTimer = 0;
 
   function runBackgroundFrames() {
-    const frames = backgroundFrames;
-    backgroundFrames = new Map();
+    clearTimeout(backgroundTimer);
+    backgroundTimer = 0;
     const now = performance.now();
-    // Map iteration skips a frame that an earlier one in the same batch cancels.
-    runningFrames = frames;
-    for (const callback of frames.values()) {
+    // Frames requested by these callbacks belong to the next batch.
+    for (const id of [...backgroundFrames.keys()]) {
+      const callback = backgroundFrames.get(id);
+      backgroundFrames.delete(id);
       try {
-        callback(now);
+        callback?.(now);
       } catch (error) {
         reportError(error);
       }
     }
-    runningFrames = null;
   }
 
   window.requestAnimationFrame = function (callback) {
-    if (!reallyHidden() || typeof callback !== "function") {
-      return requestFrame(callback);
+    const id = requestFrame(callback);
+    if (reallyHidden()) {
+      // Chrome's own id is kept, so it can't clash with a frame Chrome runs.
+      cancelFrame(id);
+      backgroundFrames.set(id, callback);
+      backgroundTimer ||= setTimeout(runBackgroundFrames, BACKGROUND_FRAME_MS);
     }
-    if (backgroundFrames.size === 0) {
-      setTimeout(runBackgroundFrames, BACKGROUND_FRAME_MS);
-    }
-    lastBackgroundId -= 1;
-    backgroundFrames.set(lastBackgroundId, callback);
-    return lastBackgroundId;
+    return id;
   };
 
   window.cancelAnimationFrame = function (id) {
-    if (id < 0) {
-      backgroundFrames.delete(id);
-      runningFrames?.delete(id);
-    } else {
-      cancelFrame(id);
-    }
+    backgroundFrames.delete(Number(id));
+    cancelFrame(id);
   };
 
   // visibilitychange is dispatched at document and bubbles, so a capture listener on

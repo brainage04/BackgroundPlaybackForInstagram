@@ -71,6 +71,8 @@ const dimmedVideo = page(`
 // Adds videos the way Instagram's player does: a MediaSource behind a blob: URL that is
 // never revoked. The page keeps no reference to either.
 const REMOVED_VIDEOS = 5;
+// Longer than the controls stay up, and follow the pointer, after its last move.
+const CONTROLS_GONE_MS = 3500;
 const mediaSourcePage = page(`<script>
   window.addVideo = async () => {
     const video = document.createElement("video");
@@ -511,6 +513,35 @@ const cases = [
       return page.evaluate(() => window.removed.filter((ref) => ref.deref()).length);
     },
     expected: 0
+  },
+  {
+    name: "a removed video the controls were on is freed with the frame around it",
+    html: mediaSourcePage,
+    run: async (page) => {
+      await page.evaluate(
+        async (style) => {
+          const { video } = await window.addVideo();
+          const frame = document.createElement("div");
+          frame.style.cssText = `${style} overflow: hidden`;
+          video.style.cssText = "width: 100%; height: 100%";
+          frame.append(video);
+          document.body.append(frame);
+          window.removed = [new WeakRef(video), new WeakRef(frame)];
+        },
+        videoStyle(100, 50, 468, 585)
+      );
+      await page.hover([300, 300]);
+      const shown = (await page.host()).display;
+      await page.evaluate(() => window.removed[1].deref().remove());
+      await page.mouse("mouseMoved", [1500, 850]);
+      await delay(CONTROLS_GONE_MS);
+      await page.collectGarbage();
+      await delay(100);
+      await page.collectGarbage();
+      const kept = await page.evaluate(() => window.removed.filter((ref) => ref.deref()).length);
+      return { shown, kept };
+    },
+    expected: { shown: "block", kept: 0 }
   },
   {
     name: "a video on the page keeps its buffers known for quality changes after a garbage collection",

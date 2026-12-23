@@ -45,6 +45,7 @@ Chrome only lets a page unmute a video after you click or press a key on it, so 
 ## Limitations
 
 - **Muted videos still pause** - Chrome itself pauses muted or silent videos in background tabs, regardless of what the page wants (turn the sound on in Instagram before switching away)
+- **No controls on videos in direct message cards** - a shared story or reel in a message is one big link, so the controls appear once you open it
 - **Instagram always thinks you are looking at it** - while you have a direct message thread open in a background tab, Instagram may treat new messages as seen, and stories open in a background tab keep moving on to the next one so Instagram may mark them as seen too
 
 ## For developers

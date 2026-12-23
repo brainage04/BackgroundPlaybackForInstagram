@@ -347,6 +347,7 @@ const cases = [
           requestAnimationFrame(() => window.frames.ran++);
         }
         cancelAnimationFrame(requestAnimationFrame(() => window.frames.cancelledRan++));
+        cancelAnimationFrame(String(requestAnimationFrame(() => window.frames.cancelledRan++)));
       });
       await delay(BACKGROUND_FRAME_WAIT_MS);
       const { ran, cancelledRan } = await page.evaluate(() => window.frames);
