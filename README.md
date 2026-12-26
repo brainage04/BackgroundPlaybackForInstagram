@@ -79,7 +79,7 @@ Instagram's player pauses when `document.hidden` is true or `document.hasFocus()
 
 - makes `document.hidden` always `false`, `document.visibilityState` always `"visible"`, and `document.hasFocus()` always `true`
 - stops `visibilitychange` events and the window's own `blur` event before Instagram's listeners see them (blur events from text boxes and other elements pass through untouched)
-- holds Instagram's `.mp4` fetches while the tab is hidden and no video is playing, because Chrome does not load a video in a hidden tab and Instagram's player otherwise keeps refetching the same byte range forever; the fetches run once the tab is shown or a video starts playing
+- holds Instagram's `.mp4` fetches while the tab is hidden and no video is playing. Chrome does not load a video in a hidden tab, so Instagram's player otherwise keeps refetching the same byte range forever. The fetches run once the tab is shown or a video starts playing
 
 #### Player controls and sound
 
