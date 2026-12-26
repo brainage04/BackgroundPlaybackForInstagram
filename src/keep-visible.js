@@ -69,6 +69,75 @@
     cancelFrame(id);
   };
 
+  // Chrome does not load a video in a hidden tab: its element stays at readyState 0 until
+  // the tab is shown. Instagram's player does not notice and keeps fetching the same video
+  // byte range while it waits (thousands of requests and gigabytes of memory within a
+  // minute of opening a reel in a background tab). Hold media fetches while the tab is
+  // really hidden and no video is playing, and let them run once the tab is shown or a
+  // video starts playing. A video already playing keeps fetching, so background playback
+  // still works.
+  const MEDIA_URL = /\.mp4(?:[?#]|$)/i;
+  const nativeFetch = window.fetch.bind(window);
+  const heldMediaFetches = [];
+
+  function isMediaRequest(input) {
+    const url =
+      typeof input === "string"
+        ? input
+        : typeof input?.url === "string"
+          ? input.url
+          : String(input);
+    return MEDIA_URL.test(url);
+  }
+
+  function hasPlayingVideo() {
+    for (const video of document.querySelectorAll("video")) {
+      if (!video.paused && !video.ended && video.readyState >= 1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function releaseMediaFetches() {
+    if (reallyHidden() && !hasPlayingVideo()) {
+      return;
+    }
+    for (const entry of heldMediaFetches.splice(0)) {
+      entry.signal?.removeEventListener("abort", entry.onAbort);
+      if (entry.signal?.aborted) {
+        entry.reject(entry.signal.reason);
+      } else {
+        nativeFetch(entry.input, entry.init).then(entry.resolve, entry.reject);
+      }
+    }
+  }
+
+  window.fetch = function (input, init) {
+    if (!reallyHidden() || !isMediaRequest(input) || hasPlayingVideo()) {
+      return nativeFetch(input, init);
+    }
+    return new Promise((resolve, reject) => {
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+      if (signal?.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      const entry = { input, init, signal, resolve, reject, onAbort: null };
+      entry.onAbort = () => {
+        const index = heldMediaFetches.indexOf(entry);
+        if (index >= 0) {
+          heldMediaFetches.splice(index, 1);
+          reject(signal.reason);
+        }
+      };
+      heldMediaFetches.push(entry);
+      signal?.addEventListener("abort", entry.onAbort, { once: true });
+    });
+  };
+
+  document.addEventListener("playing", releaseMediaFetches, true);
+
   // visibilitychange is dispatched at document and bubbles, so a capture listener on
   // window, registered before any of Instagram's, sees it first and stops it.
   window.addEventListener(
@@ -76,6 +145,7 @@
     (event) => {
       stop(event);
       if (!reallyHidden()) {
+        releaseMediaFetches();
         requestFrame(runBackgroundFrames);
       }
     },
