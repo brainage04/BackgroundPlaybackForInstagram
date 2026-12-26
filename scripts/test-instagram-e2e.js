@@ -23,6 +23,8 @@ const SETTLE_MS = 1500;
 const BACKGROUND_FRAME_WAIT_MS = 2500;
 const SLIDE_MS = 400;
 const MIN_PLAYED_SECONDS = 0.3;
+// Long enough for an unheld media fetch chain to finish.
+const MEDIA_FETCH_WAIT_MS = 600;
 
 // Runs inside the app. Each route lays out absolutely positioned boxes at fixed sizes, so
 // the checks can name coordinates in the 1600 x 900 window.
@@ -447,6 +449,101 @@ const cases = [
     expected: { mediaSteps: 3, playing: true }
   },
   {
+    name: "a video that has not loaded still holds media fetches in a background tab",
+    url: `${APP_ORIGIN}/`,
+    background: true,
+    run: async (page, { sendToBackground, bringBack }) => {
+      await page.evaluate(() =>
+        document.querySelectorAll("video").forEach((video) => video.pause())
+      );
+      await sendToBackground();
+      await delay(SETTLE_MS);
+      const hidden = await page.evaluate(
+        (wait) =>
+          new Promise((resolve) => {
+            const unloaded = document.createElement("video");
+            unloaded.muted = true;
+            unloaded.src = "/reel/unloaded.mp4";
+            document.body.append(unloaded);
+            unloaded.play().catch(() => {});
+            window.mediaSteps = 0;
+            const chain = (left) => {
+              if (left === 0) return Promise.resolve();
+              return fetch("/reel/media.mp4").then(() => {
+                window.mediaSteps++;
+                return chain(left - 1);
+              });
+            };
+            chain(5);
+            setTimeout(
+              () =>
+                resolve({
+                  paused: unloaded.paused,
+                  readyState: unloaded.readyState,
+                  mediaSteps: window.mediaSteps
+                }),
+              wait
+            );
+          }),
+        MEDIA_FETCH_WAIT_MS
+      );
+      await bringBack();
+      await delay(SETTLE_MS);
+      const shown = await page.evaluate(() => window.mediaSteps);
+      return { ...hidden, shown };
+    },
+    expected: { paused: false, readyState: 0, mediaSteps: 0, shown: 5 }
+  },
+  {
+    name: "starting playback in a background tab releases held media fetches",
+    url: `${APP_ORIGIN}/`,
+    background: true,
+    run: async (page, { sendToBackground, bringBack }) => {
+      await page.click(
+        await page.evaluate(pointAt, "post-link", 0.5, 0.3).then(([x, y]) => [x, y + 150])
+      );
+      await delay(SETTLE_MS);
+      await page.evaluate(() =>
+        document.querySelectorAll("video").forEach((video) => video.pause())
+      );
+      await sendToBackground();
+      await delay(SETTLE_MS);
+      const hidden = await page.evaluate(
+        (wait) =>
+          new Promise((resolve) => {
+            window.mediaSteps = 0;
+            const chain = (left) => {
+              if (left === 0) return Promise.resolve();
+              return fetch("/reel/media.mp4").then(() => {
+                window.mediaSteps++;
+                return chain(left - 1);
+              });
+            };
+            chain(5);
+            setTimeout(() => {
+              const held = window.mediaSteps;
+              const video = document.querySelector("video");
+              video.muted = false;
+              video.play().catch(() => {});
+              setTimeout(
+                () =>
+                  resolve({
+                    held,
+                    released: window.mediaSteps,
+                    playing: !video.paused && !video.ended && video.readyState >= 1
+                  }),
+                wait
+              );
+            }, wait);
+          }),
+        MEDIA_FETCH_WAIT_MS
+      );
+      await bringBack();
+      return hidden;
+    },
+    expected: { held: 0, released: 5, playing: true }
+  },
+  {
     name: "the same app without the extension sees the tab hidden and pauses its video",
     url: `${CONTROL_ORIGIN}/`,
     background: true,
@@ -510,6 +607,10 @@ async function main() {
       const url = new URL(request.url);
       const host = `${url.protocol}//${url.host}`;
       if (host === APP_ORIGIN || host === CONTROL_ORIGIN) {
+        // A media load that never finishes, for a video that stays at readyState 0.
+        if (url.pathname === "/reel/unloaded.mp4") {
+          return;
+        }
         const media = url.pathname.endsWith(".mp4");
         return client.Fetch.fulfillRequest({
           requestId,
