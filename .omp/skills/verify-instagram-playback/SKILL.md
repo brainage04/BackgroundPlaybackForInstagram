@@ -36,6 +36,7 @@ The matrix in `scripts/test-instagram-e2e.js` must all pass:
 - Carousel: a mouse-drag swipe moves to the next slide, the controls follow it, the like button works.
 - Reel: plays, gets the controls, pauses from them, its action button takes a click.
 - Background tab: with another tab brought to front, the page still reports visible and focused, hears no `visibilitychange` or `blur`, and its video is not paused. A control page on a host without the extension must see the tab hidden.
+- Background media: with the page hidden and every video paused, chained `.mp4` fetches do not complete and a request aborted while hidden rejects as `AbortError`; they complete once the tab is shown. With a video playing in the background tab, `.mp4` fetches keep completing.
 
 Add a case for every user-reported bug. Drive it through `page.hover`, `page.click` and `page.mouse`, never by calling the extension's functions or dispatching synthetic DOM events.
 

@@ -366,7 +366,9 @@ const cases = [
     url: `${APP_ORIGIN}/`,
     background: true,
     run: async (page, { sendToBackground, bringBack }) => {
-      await page.evaluate(() => document.querySelectorAll("video").forEach((video) => video.pause()));
+      await page.evaluate(() =>
+        document.querySelectorAll("video").forEach((video) => video.pause())
+      );
       await sendToBackground();
       await delay(SETTLE_MS);
       const hidden = await page.evaluate(
