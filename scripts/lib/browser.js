@@ -123,6 +123,7 @@ async function startChrome() {
     findChrome(),
     [
       "--headless=new",
+      "--no-sandbox",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
