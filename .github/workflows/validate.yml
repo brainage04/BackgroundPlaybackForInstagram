@@ -27,6 +27,13 @@ jobs:
       - name: Check
         run: npm run check
 
+      - name: Diagnose Chromium
+        run: |
+          chromium --version
+          ls -l /usr/bin/chromium
+          timeout 8 chromium --headless=new --no-sandbox --no-first-run --remote-debugging-port=0 --user-data-dir=/tmp/cr about:blank 2>&1 | head -30 || true
+          ls -la /tmp/cr | head -20
+
       - name: Test
         run: npm test
         env:
