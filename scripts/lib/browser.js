@@ -123,6 +123,7 @@ async function startChrome() {
     findChrome(),
     [
       "--headless=new",
+      ...(process.env.CHROME_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
@@ -135,7 +136,7 @@ async function startChrome() {
     { stdio: "ignore" }
   );
   const portFile = path.join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) {
+  for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) {
     await delay(100);
   }
   const port = Number(fs.readFileSync(portFile, "utf8").split("\n")[0]);

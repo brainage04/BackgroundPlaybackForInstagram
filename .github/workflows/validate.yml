@@ -26,3 +26,9 @@ jobs:
 
       - name: Check
         run: npm run check
+
+      - name: Test
+        run: npm test
+        env:
+          CHROME_BIN: chromium
+          CHROME_NO_SANDBOX: "1"
