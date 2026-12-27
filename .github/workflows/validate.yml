@@ -31,4 +31,4 @@ jobs:
         run: npm test
         env:
           CHROME_BIN: chromium
-          CHROME_NO_SANDBOX: '1'
+          CHROME_NO_SANDBOX: "1"
