@@ -32,3 +32,6 @@ jobs:
         env:
           CHROME_BIN: chromium
           CHROME_NO_SANDBOX: "1"
+
+      - name: Build Chrome package
+        run: npm run build:zip

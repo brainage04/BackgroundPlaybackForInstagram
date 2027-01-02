@@ -320,6 +320,9 @@
   let bottomInset = 0;
   let clippers = [];
   let barOverBottom = false;
+  let layeredOver = false;
+  let scrubPointer = null;
+  let volumePointer = null;
   let userMuted = false;
   let chosenVolume = null;
   let volumeBeforeDrag = 1;
@@ -558,10 +561,15 @@
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
-      } else {
-        const target = fullscreenTarget(video);
-        target.setAttribute("data-igbp-fullscreen", "");
+        return;
+      }
+      const target = fullscreenTarget(video);
+      target.setAttribute("data-igbp-fullscreen", "");
+      try {
         await target.requestFullscreen();
+      } catch (error) {
+        target.removeAttribute("data-igbp-fullscreen");
+        throw error;
       }
     } catch (error) {
       console.warn("Background Playback for Instagram: full screen failed.", error);
@@ -979,10 +987,24 @@
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
 
+  function coveredBySolidLayer(rect) {
+    const left = Math.max(rect.left, 0);
+    const top = Math.max(rect.top, 0);
+    const right = Math.min(rect.right, innerWidth);
+    const bottom = Math.min(rect.bottom, innerHeight);
+    if (right <= left || bottom <= top) {
+      return false;
+    }
+    const stack = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+    const index = stack.indexOf(video);
+    return index > 0 && hiddenUnder(video, stack.slice(0, index));
+  }
+
   function scanOverlays() {
     lastOverlayScan = performance.now();
     clippers = clippingAncestors();
     const rect = visibleRect();
+    layeredOver = coveredBySolidLayer(rect);
     if (onStoryPage()) {
       restoreCornerButtons();
       bottomInset = storyFooterInset(rect);
@@ -1000,10 +1022,10 @@
     const rect = visibleRect();
     const height = rect.height - bottomInset;
     if (
-      !video.isConnected ||
       rect.width < MIN_VIDEO_WIDTH ||
       height < MIN_VIDEO_HEIGHT ||
       coveredByDialog(video) ||
+      layeredOver ||
       barOverBottom
     ) {
       hide();
@@ -1025,6 +1047,7 @@
   let followUntil = 0;
 
   function followPointerSoon() {
+    clearTimeout(followTimer);
     followUntil = performance.now() + HIDE_AFTER_MS;
     followTimer = setTimeout(followPointer, FOLLOW_POINTER_MS);
   }
@@ -1046,6 +1069,12 @@
   function tick() {
     frame = 0;
     if (!video) {
+      return;
+    }
+    // A detached player belongs to the previous view. Follow a moving slide
+    // only while it is still mounted, not a replacement at the same coordinates.
+    if (!video.isConnected) {
+      hide();
       return;
     }
     if (!place()) {
@@ -1086,14 +1115,37 @@
   }
 
   function hide() {
+    clearTimeout(hideTimer);
+    hideTimer = 0;
     clearTimeout(followTimer);
+    followTimer = 0;
     host.style.display = "none";
     cancelAnimationFrame(frame);
     frame = 0;
+    scrubbing = false;
+    adjustingVolume = false;
+    chrome.classList.remove("scrubbing");
+    volume.classList.remove("adjusting");
+    if (scrubPointer !== null) {
+      const pointerId = scrubPointer;
+      scrubPointer = null;
+      if (progress.hasPointerCapture(pointerId)) {
+        progress.releasePointerCapture(pointerId);
+      }
+    }
+    if (volumePointer !== null) {
+      const pointerId = volumePointer;
+      volumePointer = null;
+      if (volumePop.hasPointerCapture(pointerId)) {
+        volumePop.releasePointerCapture(pointerId);
+      }
+    }
+    overControls = false;
     closeMenu();
     restoreCornerButtons();
     video = null;
     clippers = [];
+    layeredOver = false;
   }
 
   function scheduleHide() {
@@ -1271,6 +1323,10 @@
     }
   });
 
+  function pointerOverControls() {
+    return document.elementFromPoint(pointer.x, pointer.y) === host;
+  }
+
   function seekToPointer(event) {
     if (!video) {
       return;
@@ -1280,7 +1336,13 @@
   }
 
   progress.addEventListener("pointerdown", (event) => {
+    if (!video) {
+      return;
+    }
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
     scrubbing = true;
+    scrubPointer = event.pointerId;
     chrome.classList.add("scrubbing");
     progress.setPointerCapture(event.pointerId);
     seekToPointer(event);
@@ -1290,10 +1352,15 @@
       seekToPointer(event);
     }
   });
-  for (const type of ["pointerup", "pointercancel"]) {
-    progress.addEventListener(type, () => {
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    progress.addEventListener(type, (event) => {
+      if (!scrubbing || event.pointerId !== scrubPointer) {
+        return;
+      }
       scrubbing = false;
+      scrubPointer = null;
       chrome.classList.remove("scrubbing");
+      overControls = pointerOverControls();
       scheduleHide();
     });
   }
@@ -1307,7 +1374,13 @@
   }
 
   volumePop.addEventListener("pointerdown", (event) => {
+    if (!video) {
+      return;
+    }
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
     adjustingVolume = true;
+    volumePointer = event.pointerId;
     volume.classList.add("adjusting");
     volumePop.setPointerCapture(event.pointerId);
     volumeBeforeDrag = video.volume;
@@ -1318,10 +1391,15 @@
       volumeToPointer(event);
     }
   });
-  for (const type of ["pointerup", "pointercancel"]) {
-    volumePop.addEventListener(type, () => {
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    volumePop.addEventListener(type, (event) => {
+      if (!adjustingVolume || event.pointerId !== volumePointer) {
+        return;
+      }
       adjustingVolume = false;
+      volumePointer = null;
       volume.classList.remove("adjusting");
+      overControls = pointerOverControls();
       scheduleHide();
     });
   }
