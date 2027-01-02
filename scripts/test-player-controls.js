@@ -191,6 +191,23 @@ const carousel = carouselSlidingFor(300);
 
 const cases = [
   {
+    name: "a replaced feed does not inherit a hover at the same coordinates",
+    html: page(feedVideo),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      const before = await page.host();
+      await page.evaluate(() => {
+        const old = document.getElementById("video");
+        old.replaceWith(old.cloneNode());
+      });
+      await delay(300);
+      const after = await page.host();
+      await page.hover([301, 300]);
+      return [before.display, after.display, (await page.host()).display];
+    },
+    expected: ["block", "none", "block"]
+  },
+  {
     name: "after flicking to the next carousel slide, the controls move to its video under the still pointer",
     html: carousel,
     run: async (page) => {
@@ -234,6 +251,26 @@ const cases = [
     html: dimmedVideo,
     run: hoverAndRead([300, 300]),
     expected: { display: "block", left: 100, top: 50, width: 468, height: 585 }
+  },
+  {
+    name: "a solid layer covering a video hides showing controls, and they return when it leaves",
+    html: page(feedVideo),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      const before = (await page.host()).display;
+      await page.evaluate(() => {
+        const cover = document.createElement("div");
+        cover.id = "cover";
+        cover.style.cssText = "position: fixed; inset: 0; background: #000";
+        document.body.append(cover);
+      });
+      await delay(600);
+      const covered = (await page.host()).display;
+      await page.evaluate(() => document.getElementById("cover").remove());
+      await delay(400);
+      return { before, covered, restored: (await page.host()).display };
+    },
+    expected: { before: "block", covered: "none", restored: "block" }
   },
   {
     name: "video under part of an open post's dialog gets no controls",
@@ -435,6 +472,58 @@ const cases = [
     expected: []
   },
   {
+    name: "a seek drag whose video leaves the page lets the controls follow the next video",
+    html: page(`${feedVideo}<video id="next" style="${videoStyle(700, 50, 468, 585)}"></video>`),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      const [x, y] = await page.control(".progress");
+      await page.mouse("mouseMoved", [x, y]);
+      await page.mouse("mousePressed", [x, y], 1);
+      await page.evaluate(() => document.getElementById("video").remove());
+      await delay(150);
+      await page.mouse("mouseMoved", [900, 300], 1);
+      await delay(150);
+      const host = await page.host();
+      await page.mouse("mouseReleased", [900, 300]);
+      return host;
+    },
+    expected: { display: "block", left: 700, top: 50, width: 468, height: 585 }
+  },
+  {
+    name: "a volume drag whose video leaves the page lets the controls follow the next video",
+    html: page(`${feedVideo}<video id="next" style="${videoStyle(700, 50, 468, 585)}"></video>`),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.hover(await page.control(".mute"));
+      const rail = await page.box(".volume-rail");
+      await page.mouse("mousePressed", [rail.x, rail.y], 1);
+      await page.evaluate(() => document.getElementById("video").remove());
+      await delay(150);
+      await page.mouse("mouseMoved", [900, 300], 1);
+      await delay(150);
+      const host = await page.host();
+      await page.mouse("mouseReleased", [900, 300]);
+      return host;
+    },
+    expected: { display: "block", left: 700, top: 50, width: 468, height: 585 }
+  },
+  {
+    name: "controls hide after a volume drag is released outside them",
+    html: page(feedVideo),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.hover(await page.control(".mute"));
+      const rail = await page.box(".volume-rail");
+      await page.mouse("mouseMoved", [rail.x, rail.y]);
+      await page.mouse("mousePressed", [rail.x, rail.y], 1);
+      await page.mouse("mouseMoved", [900, 700], 1);
+      await page.mouse("mouseReleased", [900, 700]);
+      await delay(CONTROLS_GONE_MS);
+      return (await page.host()).display;
+    },
+    expected: "none"
+  },
+  {
     name: "a story footer appearing under short controls hides them without errors",
     url: STORY_URL,
     html: shortStory,
@@ -450,6 +539,28 @@ const cases = [
       return { host: (await page.host()).display, errors: page.errors };
     },
     expected: { host: "none", errors: [] }
+  },
+  {
+    name: "controls return when a short story's footer leaves under a still pointer",
+    url: STORY_URL,
+    html: shortStory,
+    run: async (page) => {
+      await page.hover([550, 150]);
+      const before = (await page.host()).display;
+      await page.evaluate(() => {
+        const footer = document.createElement("textarea");
+        footer.id = "footer";
+        footer.style.cssText =
+          "position: absolute; left: 10px; bottom: 0; width: 200px; height: 40px";
+        document.getElementById("story").append(footer);
+      });
+      await delay(600);
+      const hidden = (await page.host()).display;
+      await page.evaluate(() => document.getElementById("footer").remove());
+      await delay(400);
+      return { before, hidden, restored: (await page.host()).display };
+    },
+    expected: { before: "block", hidden: "none", restored: "block" }
   },
   {
     name: "a bar fixed over the video's bottom edge keeps its links, and the video gets no controls",
@@ -577,6 +688,24 @@ const cases = [
       }));
     },
     expected: { fullscreen: true, gap: 0 }
+  },
+  {
+    name: "a rejected full screen request leaves the video unmarked",
+    html: page(
+      `${feedVideo}<script>
+        Element.prototype.requestFullscreen = () => Promise.reject(new Error("denied"));
+      </script>`
+    ),
+    run: async (page) => {
+      await page.hover([300, 300]);
+      await page.click(await page.control(".fullscreen"));
+      await delay(100);
+      return {
+        marked: await page.evaluate(() => document.body.hasAttribute("data-igbp-fullscreen")),
+        errors: page.errors
+      };
+    },
+    expected: { marked: false, errors: [] }
   }
 ];
 
